@@ -1,0 +1,79 @@
+plugins {
+    id 'application'
+}
+
+repositories {
+    mavenCentral()
+}
+
+sourceSets {
+    main {
+        java {
+            srcDirs = ['.']
+        }
+    }
+}
+
+dependencies {
+    implementation 'org.jline:jline:3.27.1'
+    implementation 'com.h2database:h2:2.3.232'
+}
+
+application {
+    mainClass = 'EmojiTerminalCompleter'
+}
+
+tasks.named('run', JavaExec) {
+    doFirst { JavaExec runTask ->
+        runTask.standardInput = System.in
+    }
+}
+
+tasks.register('copyJars', Copy) {
+    from configurations.runtimeClasspath
+    into 'lib'
+}
+
+abstract class SetupDbTask extends DefaultTask {
+    @InputFile
+    abstract RegularFileProperty getEmojisCsv()
+
+    @OutputFile
+    abstract RegularFileProperty getSchemaSql()
+
+    @Classpath
+    abstract ConfigurableFileCollection getRuntimeClasspath()
+
+    @Inject
+    abstract ExecOperations getExecOperations()
+
+    @TaskAction
+    void setup() {
+        File csv = emojisCsv.get().asFile
+        File sql = schemaSql.get().asFile
+        sql.parentFile.mkdirs()
+
+        // Use forward slashes so H2 parses Windows/macOS paths identically
+        String csvPath = csv.absolutePath.replace('\\', '/')
+
+        sql.text = """
+            DROP TABLE IF EXISTS emojis;
+            CREATE TABLE emojis (
+                emoji_id INT PRIMARY KEY,
+                symbol VARCHAR(16) NOT NULL,
+                keywords VARCHAR(255) NOT NULL
+            ) AS SELECT * FROM CSVREAD('${csvPath}', null, 'charset=UTF-8');
+        """.stripIndent().trim()
+
+        // Smoke-test loading the CSV into an in-memory H2 instance
+        execOperations.javaexec {
+            classpath = runtimeClasspath
+            mainClass = 'org.h2.tools.RunScript'
+            args = [
+                '-url', 'jdbc:h2:mem:verifydb',
+                '-script', sql.absolutePath
+            ]
+        }
+        println "Verified CSV persistence load from: ${csvPath}"
+    }
+}

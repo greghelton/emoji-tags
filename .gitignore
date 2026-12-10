@@ -1,0 +1,7 @@
+.gradle/
+build/
+out/
+lib/
+.DS_Store
+*.class
+*.jar
